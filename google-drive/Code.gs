@@ -15,7 +15,7 @@
  *    Saving a record again replaces its PDF/photos and updates its sheet row (no duplicates).
  *
  * 3. SYNC: the full record (without photo bytes) is kept in the "Data" tab so every phone and computer that
- *    signs in gets the same tasks, toolbox meetings and submitted audits. Photos are read back from Drive.
+ *    signs in gets the same tasks, toolbox meetings and audits (audits in progress are shared read-only, without photos). Photos are read back from Drive.
  * 4. EMAIL: Monday–Friday 8:30 AM (Malaysia time) a task update goes to every Active person in "Users";
  *    a new task created by Shaiful for someone else is emailed to that person straight away.
  * 5. NEWS: every day at 6 AM (Malaysia time) the latest DOSH, DOE, workplace-accident and safety & health
@@ -94,6 +94,11 @@ function doPost(e) {
     if (!TYPES[p.type] || !p.id) return out_({ ok: false, error: 'bad request' });
 
     lock.waitLock(60000); locked = true;
+    if (p.draft) {
+      // an audit still in progress: share it with the team (Data tab only) – no PDF, Drive folder or sheet row until it is submitted
+      if (p.record) saveData_(ss, p.type, p.id, false, linkPhotos_(p.record, []), '', '');
+      return out_({ ok: true, draft: true });
+    }
     const tab = tab_(ss, TYPES[p.type]);
     const rowIdx = findRow_(tab, p.id);
     const sheetUrl = ss.getUrl() + '#gid=' + tab.getSheetId();

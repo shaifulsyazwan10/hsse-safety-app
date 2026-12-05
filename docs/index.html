@@ -610,7 +610,7 @@ function saveNow(){
     try{
       let r;if(mode==="shared"){r=await db.collection("audits").doc(snap.id).set(snap)}
       else await IDB.set("hsse-audits",[...audits.values()]);
-      dirty=false;if(r!=="pending")setSave(mode==="shared"?"All changes saved":"Saved on this device");
+      dirty=false;if(r!=="pending")setSave(mode==="shared"?"All changes saved":"Saved on this device");if(mode!=="shared"&&snap.status!=="closed")scheduleDraftSync("audit",snap.id);
     }catch(e){
       if(e&&e.code==="unavailable"){await new Promise(r=>setTimeout(r,800+Math.random()*800));
         try{await db.collection("audits").doc(snap.id).set(snap);dirty=false;setSave("All changes saved");return}catch(e2){e=e2}}
@@ -655,13 +655,15 @@ function hydratePhotos(root){root.querySelectorAll("img[data-ph]").forEach(async
 let view="list", current=null, listFilter={q:"",st:"all"};
 function newAudit(){
   const now=new Date();
-  return {id:uid(),formId:formIdFor(now),status:"draft",createdAt:now.toISOString(),updatedAt:now.toISOString(),createdBy:me||null,
+  return {id:uid(),formId:formIdFor(now),status:"draft",draftDevice:DEVICE_ID||null,createdByName:(typeof session!=="undefined"&&session?.name)||"",createdAt:now.toISOString(),updatedAt:now.toISOString(),createdBy:me||null,
     project:"HSSE Dept",company:"Octagon Group of Companies (P)",
     site:"",client:"",conductedOn:localDT(now).slice(0,10),work:"",auditBy:"",engineer:"",contractor:"",contractorOther:"",manpower:"",
     sharingPhotos:[],sectionPhotos:{},answers:{},sigAuditor:"",sigAck:"",ackName:"",closedAt:null};
 }
 function go(v,id){
   if(driveLoaded&&needLogin()){showLogin();return}
+  if(view==="form"&&current&&v!=="form")flushDraftSync("audit",current.id);
+  if(view==="paedit"&&curPa&&v!=="paedit")flushDraftSync("production",curPa.id);
   if(view==="form"&&dirty)saveNow();
   view=v;
   if(id!==undefined){const a=audits.get(id);current=a?structuredClone(a):null}
@@ -706,15 +708,15 @@ function renderList(){
    <div class="list">${!loaded?`<div class="empty">Loading audits…</div>`:shown.length?shown.map(a=>`
      <button class="row" data-open="${a.id}">
        <div class="t">${esc(a.site||"Untitled site")} <span class="muted" style="font-weight:500">· ${esc(a.client||"–")}</span></div>
-       <div class="r">${a.nc?`<span class="pill nc">${a.nc} NC</span>`:""}<span class="pill ${a.status}">${a.status==="closed"?"Closed":"Draft"}</span><span class="pct">${pctTxt(a.pct)}</span></div>
-       <div class="s">${fmtD(a.conductedOn)} · ${esc(a.work||"")} · by ${esc(a.auditBy||"–")}</div>
+       <div class="r">${a.nc?`<span class="pill nc">${a.nc} NC</span>`:""}<span class="pill ${a.status}">${a.status==="closed"?"Closed":myDraft(a)?"Draft":"In progress"}</span><span class="pct">${pctTxt(a.pct)}</span></div>
+       <div class="s">${fmtD(a.conductedOn)} · ${esc(a.work||"")} · by ${esc(a.auditBy||a.createdByName||"–")}${a.status!=="closed"&&!myDraft(a)?` · started by ${esc(draftBy(a))}`:""}</div>
      </button>`).join(""):`<div class="empty">${arr.length?"No audits match your search.":"No audits yet. Tap <b>+ New audit</b> to start your first site inspection."}</div>`}</div>`;
   $("#fst").value=listFilter.st;
   $("#fq").oninput=e=>{listFilter.q=e.target.value;const pos=e.target.selectionStart;renderList();const f=$("#fq");f.focus();f.setSelectionRange(pos,pos)};
   $("#fst").onchange=e=>{listFilter.st=e.target.value;renderList()};
   $("#btnCsv").onclick=exportCsv;
   if($("#btnBackup")){$("#btnBackup").onclick=backupAll;$("#btnRestore").onclick=()=>{const i=$("#restoreIn");i.value="";i.onchange=()=>restoreAll(i.files[0]);i.click()}}
-  document.querySelectorAll("[data-open]").forEach(b=>b.onclick=()=>{const a=audits.get(b.dataset.open);go(a.status==="closed"?"report":"form",a.id)});
+  document.querySelectorAll("[data-open]").forEach(b=>b.onclick=()=>{const a=audits.get(b.dataset.open);go(a.status==="closed"||!myDraft(a)?"report":"form",a.id)});
 }
 
 /* ============ FORM VIEW ============ */
@@ -969,11 +971,11 @@ function renderReport(){
   $("#app").innerHTML=`
    <div class="rep-head"><div><h1>${esc(a.site||"Site audit")}</h1><div class="muted">HSSE Site Audit Report · ${esc(a.client||"")} · ${fmtD(a.conductedOn)}</div>${a.status==="closed"?driveChip("audit",a.id):""}</div>
      <div class="toolbar">
-       <button class="btn" id="btnEdit">${a.status==="closed"?"Reopen & edit":"Continue editing"}</button>
+       ${myDraft(a)?`<button class="btn" id="btnEdit">${a.status==="closed"?"Reopen & edit":"Continue editing"}</button>`:`<span class="pill draft" title="Only the person who started it can edit it, on the same device">In progress by ${esc(draftBy(a))}</span>`}
        <button class="btn brand" id="btnDl">Download PDF</button></div></div>
    ${reportBody(a)}`;
   hydratePhotos($("#app"));
-  $("#btnEdit").onclick=()=>{if(a.status==="closed"){confirmBox("Reopen this audit?","It will return to Draft until you submit it again.","Reopen",()=>{current.status="draft";current.closedAt=null;view="form";go("form");queueSave()})}else go("form")};
+  if($("#btnEdit"))$("#btnEdit").onclick=()=>{if(a.status==="closed"){confirmBox("Reopen this audit?","It will return to Draft until you submit it again.","Reopen",()=>{current.status="draft";current.closedAt=null;current.draftDevice=DEVICE_ID||null;view="form";go("form");queueSave()})}else go("form")};
   $("#btnDl").onclick=downloadReport;
 }
 
@@ -1327,8 +1329,16 @@ const DTYPE={audit:"Site audit",task:"Task",toolbox:"Toolbox meeting",production
 function driveAvail(){return !window.claude}
 function sessionOk(){return !!(session&&session.token&&session.exp>Date.now())}
 function driveOn(){return driveAvail()&&!!driveUrl&&sessionOk()}
+/* drafts are shared read-only; only the device that started a draft can keep editing it */
+let DEVICE_ID="";
+function myDraft(r){return !r||r.status==="closed"||!r.draftDevice||!driveAvail()||r.draftDevice===DEVICE_ID}
+function draftBy(r){return r.createdByName||r.auditBy||"another team member"}
+const draftTimers={};
+function scheduleDraftSync(type,id){if(!driveAvail())return;clearTimeout(draftTimers[type+id]);draftTimers[type+id]=setTimeout(()=>driveSend(type,id),15000)}
+function flushDraftSync(type,id){if(!driveAvail()||!draftTimers[type+id])return;clearTimeout(draftTimers[type+id]);delete draftTimers[type+id];driveSend(type,id)}
 async function loadDrive(){
   if(driveLoaded||!driveAvail())return;driveLoaded=true;
+  DEVICE_ID=(await devGet("device-id"))||"";if(!DEVICE_ID){DEVICE_ID="d"+uid();await devPut("device-id",DEVICE_ID)}
   driveUrl=(window.HSSE_DRIVE_URL||"").trim()||((await devGet("drive-url"))||"");
   session=(await devGet("session"))||null;driveLog=new Map(Object.entries((await devGet("drive-log"))||{}));
   window.addEventListener("online",()=>{processDriveQueue();pullSync()});setInterval(()=>{processDriveQueue();pullSync()},120000);
@@ -1401,7 +1411,7 @@ async function buildDrivePayload0(type,id){
   if(type==="hsseplan")return plans.has(id)?{type,id}:{type,id,deleted:true};
   const month=d=>(d||new Date().toISOString()).slice(0,7);
   if(type==="audit"){
-    const a=audits.get(id);if(!a||a.status!=="closed")return {type,id,deleted:true};
+    const a=audits.get(id);if(!a)return {type,id,deleted:true};if(a.status!=="closed")return {type,id,draft:true};
     const sc=score(a);const args=auditPdfArgs(a);const pdf=await makePdf({...args,blobOnly:true});
     const ncs=ALLQ.filter(q=>eff(a,q)==="N").map(q=>`${SEC_OF[q.id].title} ${q.no}: ${a.answers[q.id]?.c||""}`);
     const photos=await photoPayload([["Sharing photo",a.sharingPhotos],...SECTIONS.map(s=>[s.title,secState(a,s)===true?a.sectionPhotos?.[s.id]:[]]),
@@ -1421,7 +1431,7 @@ async function buildDrivePayload0(type,id){
       ["Completed on",t.completedAt?fmtDT(t.completedAt):""],["Latest update",last?`${fmtDT(last.at)} – ${last.note||TSTATUS[last.status]+" "+last.pct+"%"}`:""]].map(([k,v])=>[k,sheetSafe(v)])};
   }
   if(type==="production"){
-    const r=pas.get(id);if(!r||r.status!=="closed")return {type,id,deleted:true};const sc=paScore(r);const args=paPdfArgs(r);const pdf=await makePdf({...args,blobOnly:true});
+    const r=pas.get(id);if(!r)return {type,id,deleted:true};if(r.status!=="closed")return {type,id,draft:true};const sc=paScore(r);const args=paPdfArgs(r);const pdf=await makePdf({...args,blobOnly:true});
     const low=paItemsOn(r).filter(q=>+(r.marks?.[q.id]?.v)&&+r.marks[q.id].v<=2).map(q=>`${q.id} ${q.t} – mark ${r.marks[q.id].v}: ${r.marks[q.id].c||""}`);
     return {type,id,month:month(r.date),folderName:`${r.date} ${r.area||"Area"}`,pdf:{name:args.filename,data:await blobToB64(pdf)},
       photos:await photoPayload(paItemsOn(r).map(q=>[`Item ${q.id}`,r.marks?.[q.id]?.p])),
@@ -1442,13 +1452,16 @@ async function pullSync(){
   if(syncBusy||!driveOn()||!navigator.onLine)return;syncBusy=true;
   try{
     const since=(await devGet("sync-since"))||"";const first=!(await devGet("sync-pushed-v1"));
+    if(!(await devGet("sync-pushed-v2"))){const qq=await driveQueue();const now=Date.now();let ch=false;
+      for(const [type,map] of [["audit",audits],["production",pas]])for(const r of map.values())if(r.status!=="closed"){if(!r.draftDevice){r.draftDevice=DEVICE_ID;r.createdByName=r.createdByName||session?.name||"";ch=true}if(r.draftDevice===DEVICE_ID&&!qq.some(x=>x.type===type&&x.id===r.id))qq.push({type,id:r.id,at:now})}
+      if(ch){await IDB.set("hsse-audits",[...audits.values()]);await IDB.set("hsse-production",[...pas.values()])}await driveQueueSet(qq);await devPut("sync-pushed-v2",true)}
     const mine=first?{audit:[...audits.values()].filter(a=>a.status==="closed").map(a=>a.id),task:[...tasks.keys()],toolbox:[...tbs.keys()],production:[...pas.values()].filter(r=>r.status==="closed").map(r=>r.id)}:null;
     const j=await callServer(driveUrl,{type:"sync",token:session.token,since});
     const maps={audit:[audits,"hsse-audits"],task:[tasks,"hsse-tasks"],toolbox:[tbs,"hsse-toolbox"],production:[pas,"hsse-production"],movement:[moves,"hsse-movement"],hsseplan:[plans,"hsse-plan"]};
     const touched=new Set();const q=await driveQueue();
     for(const it of j.items||[]){const m=maps[it.type];if(!m)continue;const map=m[0];const local=map.get(it.id);const k=it.type+"_"+it.id;
       if(q.some(x=>x.type===it.type&&x.id===it.id))continue; // a change made here is still waiting to upload: keep it
-      if(it.deleted){if(local&&(it.type==="task"||it.type==="toolbox"||it.type==="movement"||it.type==="hsseplan"||local.status==="closed")){map.delete(it.id);touched.add(it.type)}driveLog.delete(k);continue}
+      if(it.deleted){if(local){map.delete(it.id);touched.add(it.type)}driveLog.delete(k);continue}
       const r=it.record;if(!r)continue;
       if(!local||(local.updatedAt||"")<(r.updatedAt||"")){map.set(it.id,r);touched.add(it.type)}
       driveLog.set(k,{at:it.updated,pdfUrl:it.pdfUrl||"",sheetUrl:it.sheetUrl||"",deleted:false});}
@@ -1478,7 +1491,7 @@ async function processDriveQueue(){
       const it=q[0];let res,p;
       try{p=await buildDrivePayload(it.type,it.id);res=await callServer(driveUrl,{...p,token:session.token});
         driveLog.set(it.type+"_"+it.id,{at:new Date().toISOString(),pdfUrl:res.pdfUrl||"",folderUrl:res.folderUrl||"",sheetUrl:res.sheetUrl||"",deleted:!!p.deleted});await saveDriveLog();
-        if(!p.deleted)toast(`${DTYPE[it.type]} saved to Google Drive${res.notified?` – ${res.notified} notified by email`:""}`);}
+        if(!p.deleted&&!p.draft)toast(`${DTYPE[it.type]} saved to Google Drive${res.notified?` – ${res.notified} notified by email`:""}`);}
       catch(e){if(/HSSE manager/.test(e.message||"")){toast(e.message);q=(await driveQueue()).filter(x=>!(x.type===it.type&&x.id===it.id));await driveQueueSet(q);continue}
         if(e.code==="signed out"){session=null;await devPut("session",null);showLogin("Your sign-in has ended. Please sign in again – your records are safe on this device.")}break}
       q=(await driveQueue()).filter(x=>!(x.type===it.type&&x.id===it.id&&x.at<=it.at));await driveQueueSet(q);
@@ -1547,7 +1560,7 @@ function paScore(r){let tot=0,n=0,max=0,items=0,undecided=0;const per={};
 function subscribePa(){db.collection("production").onSnapshot(snap=>{const m=new Map();snap.docs.forEach(d=>{if(d.exists){const v=d.data();m.set(v.id,v)}});pas=m;paLoaded=true;
   if(view==="pa")keepFocus(renderPa);else if(view==="dash")keepFocus(renderDash);else if(view==="paview"&&curPa&&pas.get(curPa.id)){curPa=structuredClone(pas.get(curPa.id));renderPaView()}},()=>{paLoaded=true;if(view==="pa")renderPa()})}
 async function savePa(r){pas.set(r.id,r);if(mode==="shared")await db.collection("production").doc(r.id).set(r);else await IDB.set("hsse-production",[...pas.values()])}
-function newPa(){const n=new Date();return {id:uid(),status:"draft",supervisor:"",area:"",date:localDT(n).slice(0,10),activity:"",auditBy:"",marks:{},secOn:{},createdAt:n.toISOString(),updatedAt:n.toISOString(),createdBy:me||null,closedAt:null,_new:true}}
+function newPa(){const n=new Date();return {id:uid(),status:"draft",draftDevice:DEVICE_ID||null,createdByName:(typeof session!=="undefined"&&session?.name)||"",supervisor:"",area:"",date:localDT(n).slice(0,10),activity:"",auditBy:"",marks:{},secOn:{},createdAt:n.toISOString(),updatedAt:n.toISOString(),createdBy:me||null,closedAt:null,_new:true}}
 const paChip=v=>v?`<span class="mk mk${v}">${v} · ${PA_MARKS[v]}</span>`:`<span class="chip u">Not marked</span>`;
 function renderPa(){
   if(view!=="pa")return;
@@ -1573,7 +1586,7 @@ function renderPa(){
    <div class="list">${!paLoaded?`<div class="empty">Loading production audits…</div>`:shown.length?shown.map(r=>{const s=paScore(r);return `
      <button class="row" data-pa="${r.id}">
        <div class="t">${esc(r.area||"Untitled area")} <span class="muted" style="font-weight:500">· ${esc(r.supervisor||"–")}</span></div>
-       <div class="r">${s.n?`<span class="pill pa-band b${Math.round(s.avg)}">${s.band}</span>`:""}<span class="pill ${r.status}">${r.status==="closed"?"Submitted":"Draft"}</span><span class="pct">${s.n?`${s.tot}/${s.max}`:"–"}</span></div>
+       <div class="r">${s.n?`<span class="pill pa-band b${Math.round(s.avg)}">${s.band}</span>`:""}<span class="pill ${r.status}">${r.status==="closed"?"Submitted":myDraft(r)?"Draft":"In progress"}</span><span class="pct">${s.n?`${s.tot}/${s.max}`:"–"}</span></div>
        <div class="s">${fmtD(r.date)} · ${esc(r.activity||"")}${r.auditBy?` · by ${esc(r.auditBy)}`:""}</div>
      </button>`}).join(""):`<div class="empty">${arr.length?"No production audits match.":"No production audits yet. Tap <b>+ New audit</b> to start one."}</div>`}</div>`;
   barChart($("#c_league"),{cats:areas.map(x=>`${x.a} (${x.n})`),series:[{name:"Average score",color:"var(--s1)",values:areas.map(x=>Math.round(x.v))}],horizontal:true,fmt:v=>Math.round(v)+"%",empty:"No submitted production audits in the last 3 months",
@@ -1583,7 +1596,7 @@ function renderPa(){
   $("#past").onchange=e=>{paFilter.st=e.target.value;renderPa()};
   $("#btnPaCsv").onclick=exportPaCsv;
   document.querySelector("[data-tbl]").onclick=e=>{const t=$("#c_league .viz-table");if(t){t.hidden=!t.hidden;e.target.textContent=t.hidden?"Table":"Chart only"}};
-  document.querySelectorAll("[data-pa]").forEach(b=>b.onclick=()=>{curPa=structuredClone(pas.get(b.dataset.pa));go(curPa.status==="closed"?"paview":"paedit")});
+  document.querySelectorAll("[data-pa]").forEach(b=>b.onclick=()=>{curPa=structuredClone(pas.get(b.dataset.pa));go(curPa.status==="closed"||!myDraft(curPa)?"paview":"paedit")});
 }
 function paBody(r){const s=paScore(r);return `
    <section class="card"><div class="card-h"><h2>General information</h2><span class="sc">Total ${s.tot}/${s.max}${s.pct!=null?` · ${Math.round(s.pct)}%`:""}</span></div><div class="card-b"><div class="kv">
@@ -1605,10 +1618,11 @@ function paPdfArgs(r){const s=paScore(r);return {brand:"Production Site Audit",t
 function renderPaView(){
   const r=curPa;if(!r){go("pa");return}const s=paScore(r);
   $("#app").innerHTML=`<div class="rep-head"><div><h1>${esc(r.area||"Production audit")}</h1><div class="muted">Production site audit · ${fmtD(r.date)} · Supervisor ${esc(r.supervisor||"–")} · <b>${s.tot}/${s.max}</b> (${s.band})</div>${driveChip("production",r.id)}</div>
-     <div class="toolbar"><button class="btn" id="paBack">All production audits</button><button class="btn" id="paEdit">Reopen & edit</button><button class="btn brand" id="paPdf">Download PDF</button></div></div>${paBody(r)}`;
+     <div class="toolbar"><button class="btn" id="paBack">All production audits</button>${r.status==="closed"?`<button class="btn" id="paEdit">Reopen & edit</button>`:myDraft(r)?`<button class="btn" id="paCont">Continue editing</button>`:`<span class="pill draft">In progress by ${esc(draftBy(r))}</span>`}<button class="btn brand" id="paPdf">Download PDF</button></div></div>${paBody(r)}`;
   hydratePhotos($("#app"));
   $("#paBack").onclick=()=>go("pa");
-  $("#paEdit").onclick=()=>confirmBox("Reopen this production audit?","It returns to Draft until you submit it again.","Reopen",async()=>{curPa.status="draft";curPa.closedAt=null;await savePa(structuredClone(curPa));go("paedit")});
+  if($("#paEdit"))$("#paEdit").onclick=()=>confirmBox("Reopen this production audit?","It returns to Draft until you submit it again.","Reopen",async()=>{curPa.status="draft";curPa.closedAt=null;curPa.draftDevice=DEVICE_ID||null;await savePa(structuredClone(curPa));scheduleDraftSync("production",curPa.id);go("paedit")});
+  if($("#paCont"))$("#paCont").onclick=()=>go("paedit");
   $("#paPdf").onclick=()=>makePdf({...paPdfArgs(r),btn:$("#paPdf")});
 }
 function paQHTML(q,m){const v=+(m.v||0);const low=v&&v<=2;const showC=low||m.c;
@@ -1672,7 +1686,7 @@ function renderPaEdit(){
     if(b.id==="pa_del"){confirmBox("Delete this production audit?","This removes it for everyone.","Delete",async()=>{pas.delete(r.id);try{if(mode==="shared")await db.collection("production").doc(r.id).delete();else await IDB.set("hsse-production",[...pas.values()])}catch(x){toast("Could not delete – check your access")}driveSend("production",r.id);curPa=null;go("pa");toast("Production audit deleted")});return}
   };
   const doSave=async quiet=>{const wasNew=r._new;delete r._new;r.updatedAt=new Date().toISOString();
-    try{await savePa(structuredClone(r));if(!quiet)toast("Draft saved");return true}catch(x){if(wasNew)r._new=true;toast(x?.code==="invalid_argument"?"You have view-only access – not saved":"Not saved – check connection");return false}};
+    try{await savePa(structuredClone(r));if(!quiet)toast("Draft saved");if(r.status!=="closed")scheduleDraftSync("production",r.id);return true}catch(x){if(wasNew)r._new=true;toast(x?.code==="invalid_argument"?"You have view-only access – not saved":"Not saved – check connection");return false}};
   bindQ($("#app"));hydratePhotos($("#app"));upd();
 }
 function exportPaCsv(){
