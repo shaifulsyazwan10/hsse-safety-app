@@ -387,6 +387,17 @@ h2{font-size:20px;text-transform:uppercase;letter-spacing:.05em}
 .nc-list{display:flex;flex-direction:column;gap:8px}
 .nc-item{border-left:4px solid var(--bad);background:var(--bad-bg);border-radius:6px;padding:8px 12px}
 .nc-item b{display:block}
+.fd{border:1px solid var(--line);border-radius:10px;padding:12px;margin-top:10px}
+.fd-h{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
+.fd-h b{display:block}
+.fd-st{font-weight:700;font-size:13px;white-space:nowrap;padding:2px 10px;border-radius:999px;border:1px solid currentColor}
+.fd-st.open{color:var(--bad)}.fd-st.done{color:var(--ok)}
+.fd-g{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:10px}
+@media(max-width:560px){.fd-g{grid-template-columns:1fr}}
+.fd-col{background:var(--surface-2);border-radius:8px;padding:10px;min-width:0}
+.fd-col>.lbl{display:block;margin-bottom:6px}
+.fd textarea{width:100%;min-height:64px;margin-top:4px;box-sizing:border-box}
+.pdfdoc .fd-g{grid-template-columns:1fr 1fr}
 
 .modal{position:fixed;inset:0;z-index:20;background:rgba(10,16,22,.55);display:grid;place-items:center;padding:16px}
 .modal .box{background:var(--surface);border-radius:12px;padding:20px;max-width:420px;width:100%;display:flex;flex-direction:column;gap:12px;border:1px solid var(--line)}
@@ -662,7 +673,7 @@ function newAudit(){
 }
 function go(v,id){
   if(driveLoaded&&needLogin()){showLogin();return}
-  if(view==="form"&&current&&v!=="form")flushDraftSync("audit",current.id);
+  if((view==="form"||view==="report")&&current&&v!==view)flushDraftSync("audit",current.id);
   if(view==="paedit"&&curPa&&v!=="paedit")flushDraftSync("production",curPa.id);
   if(view==="form"&&dirty)saveNow();
   view=v;
@@ -926,7 +937,22 @@ function submitAudit(){
 
 /* ============ REPORT VIEW ============ */
 function chip(v){return v==="Y"?`<span class="chip y">Comply</span>`:v==="N"?`<span class="chip n">Not comply</span>`:v==="NA"?`<span class="chip x">N/A</span>`:`<span class="chip u">Not answered</span>`}
-function reportBody(a){
+/* findings report: every Not comply item, before (audit) vs after (corrective action) */
+function auditFindings(a){return ALLQ.filter(q=>eff(a,q)==="N").map(q=>({q,s:SEC_OF[q.id],an:a.answers[q.id]||{},fx:(a.fix||{})[q.id]||{}}))}
+function fixDone(fx){return !!(fx&&fx.p?.length&&(fx.c||"").trim())}
+function findingsCard(a,ed){
+  const fs=auditFindings(a);if(!fs.length)return "";
+  const done=fs.filter(f=>fixDone(f.fx)).length;
+  return `<section class="card"${ed?' id="fdCard"':""}><div class="card-h"><h2>Findings report</h2><span class="sc">${done} / ${fs.length} closed</span></div><div class="card-b">
+   ${ed?`<div class="muted" style="font-size:13px;margin-top:10px">Add an <b>after</b> photo and the action taken for each finding. A finding is closed when both are added. Use <b>Findings (Word)</b> to download the report.</div>`:""}
+   ${fs.map((f,i)=>`<div class="fd" data-fd="${f.q.id}"><div class="fd-h"><div><b>Finding ${i+1} · ${esc(f.s.title)} ${f.q.no}</b><span>${esc(f.q.t)}</span></div><span class="fd-st ${fixDone(f.fx)?"done":"open"}">${fixDone(f.fx)?"Closed":"Open"}</span></div>
+     <div class="fd-g"><div class="fd-col"><span class="lbl">Before</span>${f.an.p?.length?photosHTML(f.an.p,"",false):`<div class="muted">No photo</div>`}<div class="c" style="margin-top:8px"><b>Comment:</b> ${esc(f.an.c||"–")}</div></div>
+       <div class="fd-col"><span class="lbl">After</span>${f.fx.p?.length||ed?photosHTML(f.fx.p,"fix:"+f.q.id,ed):`<div class="muted">No photo yet</div>`}
+        ${ed?`<div class="q-tools"><button class="small-btn" data-fixph="${f.q.id}">+ After photo</button></div><label class="lbl" for="fx_${f.q.id}" style="display:block;margin-top:8px">Action taken / comment</label><textarea id="fx_${f.q.id}" data-fixc="${f.q.id}" placeholder="What was done to close this finding">${esc(f.fx.c||"")}</textarea>`
+            :`<div class="c" style="margin-top:8px"><b>Action taken:</b> ${esc(f.fx.c||"–")}</div>`}
+        ${f.fx.by?`<div class="muted" style="font-size:12px;margin-top:4px">Updated by ${esc(f.fx.by)} · ${fmtDT(f.fx.at)}</div>`:""}</div></div></div>`).join("")}
+  </div></section>`}
+function reportBody(a,ed){
   const sc=score(a);
   const ncs=ALLQ.filter(q=>eff(a,q)==="N").map(q=>({q,s:SECTIONS.find(s=>s.qs.includes(q)),c:a.answers[q.id].c}));
   return `
@@ -952,6 +978,7 @@ function reportBody(a){
        <div class="tile"><div class="k">N/A</div><div class="v">${sc.x}</div></div></div>
      ${ncs.length?`<div class="lbl" style="margin-bottom:6px">Findings that need corrective action</div><div class="nc-list">${ncs.map(n=>`<div class="nc-item"><b>${esc(n.s.title)} · ${n.q.no} ${esc(n.q.t)}</b>${esc(n.c||"No comment")}</div>`).join("")}</div>`:`<div class="muted">No Not comply findings.</div>`}
    </div></section>
+   ${findingsCard(a,ed)}
    ${(()=>{const off=SECTIONS.filter(s=>sc.per[s.id].on===false);return off.length?`<section class="card"><div class="card-h"><h2>Sections not involved at this site</h2><span class="sc">${off.length} section${off.length>1?"s":""}</span></div><div class="card-b" style="padding-top:12px"><div class="photos">${off.map(s=>`<span class="chip x">${esc(s.title)}</span>`).join("")}</div><div class="muted" style="font-size:13px;margin-top:8px">All questions in these sections are recorded as N/A.</div></div></section>`:""})()}
    ${SECTIONS.filter(s=>sc.per[s.id].on!==false).map(s=>{const p=sc.per[s.id];return `
    <section class="card"><div class="card-h"><h2>${esc(s.title)}</h2><span class="sc">${p.on===undefined?"Not decided":(p.y+p.n)?`${p.y} / ${p.y+p.n} · ${pctTxt(p.y/(p.y+p.n)*100)}`:p.u===s.qs.length?"Not answered":"All N/A"}</span></div><div class="card-b">
@@ -972,11 +999,34 @@ function renderReport(){
    <div class="rep-head"><div><h1>${esc(a.site||"Site audit")}</h1><div class="muted">HSSE Site Audit Report · ${esc(a.client||"")} · ${fmtD(a.conductedOn)}</div>${a.status==="closed"?driveChip("audit",a.id):""}</div>
      <div class="toolbar">
        ${myDraft(a)?`<button class="btn" id="btnEdit">${a.status==="closed"?"Reopen & edit":"Continue editing"}</button>`:`<span class="pill draft" title="Only the person who started it can edit it, on the same device">In progress by ${esc(draftBy(a))}</span>`}
+       ${auditFindings(a).length?`<button class="btn" id="btnWord">Findings (Word)</button>`:""}
        <button class="btn brand" id="btnDl">Download PDF</button></div></div>
-   ${reportBody(a)}`;
+   ${reportBody(a,a.status==="closed")}
+   <input type="file" id="fxFile" accept="image/*" multiple hidden>`;
   hydratePhotos($("#app"));
   if($("#btnEdit"))$("#btnEdit").onclick=()=>{if(a.status==="closed"){confirmBox("Reopen this audit?","It will return to Draft until you submit it again.","Reopen",()=>{current.status="draft";current.closedAt=null;current.draftDevice=DEVICE_ID||null;view="form";go("form");queueSave()})}else go("form")};
   $("#btnDl").onclick=downloadReport;
+  if($("#btnWord"))$("#btnWord").onclick=()=>downloadFindingsWord(current,$("#btnWord"));
+  const fc=$("#fdCard");if(fc){
+    fc.addEventListener("click",e=>{const t=e.target.closest("button");if(!t)return;
+      if(t.dataset.fixph)pickFixPhotos(t.dataset.fixph);
+      else if((t.dataset.rmph||"").startsWith("fix:")){const q=t.dataset.rmph.slice(4);fixOf(q).p.splice(+t.dataset.i,1);saveFix(q);refreshFindings()}});
+    fc.addEventListener("input",e=>{const q=e.target.dataset.fixc;if(!q)return;fixOf(q).c=e.target.value;clearTimeout(fixTimer);fixTimer=setTimeout(()=>saveFix(q),700)});
+    fc.addEventListener("change",e=>{const q=e.target.dataset.fixc;if(!q)return;clearTimeout(fixTimer);saveFix(q);refreshFindings()});
+  }
+}
+let fixTimer=null;
+function fixOf(q){current.fix=current.fix||{};return current.fix[q]=current.fix[q]||{p:[],c:""}}
+function saveFix(q){const f=fixOf(q);f.by=(typeof session!=="undefined"&&session?.name)||current.auditBy||"";f.at=new Date().toISOString();saveNow();scheduleDraftSync("audit",current.id)}
+function refreshFindings(){const fc=$("#fdCard");if(!fc||!current)return;const t=document.createElement("div");t.innerHTML=findingsCard(current,current.status==="closed");
+  const n=t.firstElementChild;if(n){fc.innerHTML=n.innerHTML;hydratePhotos(fc)}}
+function pickFixPhotos(q){
+  const inp=$("#fxFile");inp.value="";
+  inp.onchange=async()=>{const files=[...inp.files];if(!files.length)return;
+    const box=$(`[data-pkey="${CSS.escape("fix:"+q)}"]`);const ph=files.map(()=>{const d=document.createElement("div");d.className="ph loading";box&&box.appendChild(d);return d});
+    for(let i=0;i<files.length;i++){try{fixOf(q).p.push(await storePhoto(files[i]))}catch(e){toast("A photo could not be added")}ph[i].remove()}
+    saveFix(q);refreshFindings()};
+  inp.click();
 }
 
 /* ============ EXPORTS ============ */
@@ -1030,6 +1080,57 @@ async function makePdf({btn,brand,title,sub,right,body,footer,filename,blobOnly,
 }
 const slug=s=>(s||"").replace(/[^A-Za-z0-9]+/g,"-").replace(/^-|-$/g,"");
 function downloadReport(){return makePdf({...auditPdfArgs(current),btn:$("#btnDl")})}
+/* Word findings report (docx library, loaded on demand) */
+const DOCX_URL="https://cdn.jsdelivr.net/npm/docx@8.5.0/build/index.umd.js";
+async function loadDocx(){if(window.docx?.Document)return;await new Promise((res,rej)=>{const s=document.createElement("script");s.src=DOCX_URL;s.onload=res;s.onerror=rej;document.head.appendChild(s)});if(!window.docx?.Document)throw new Error("docx not loaded")}
+async function imgForDocx(src,maxW,maxH){
+  const img=await new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=rej;i.src=src});
+  const r=Math.min(1,1000/Math.max(img.width,img.height));const c=document.createElement("canvas");c.width=Math.max(1,Math.round(img.width*r));c.height=Math.max(1,Math.round(img.height*r));
+  const g=c.getContext("2d");g.fillStyle="#fff";g.fillRect(0,0,c.width,c.height);g.drawImage(img,0,0,c.width,c.height);
+  const bin=atob(c.toDataURL("image/jpeg",.8).split(",")[1]);const u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);
+  const k=Math.min(maxW/c.width,maxH/c.height,1.5);return {data:u,width:Math.round(c.width*k),height:Math.round(c.height*k)};
+}
+async function findingsDocx(a){
+  await loadDocx();const D=window.docx;const fs=auditFindings(a);const sc=score(a);const NAVY="00008B";
+  const t=(x,o={})=>new D.TextRun({text:String(x??""),font:"Calibri",size:o.size||20,bold:o.bold,color:o.color,italics:o.it});
+  const P=(ch,o={})=>new D.Paragraph({children:Array.isArray(ch)?ch:[ch],spacing:{before:o.before||0,after:o.after??60},alignment:o.align,keepNext:o.keepNext});
+  const bd={style:D.BorderStyle.SINGLE,size:4,color:"BFBFBF"};const borders={top:bd,bottom:bd,left:bd,right:bd};
+  const C=(children,o={})=>new D.TableCell({children:children.length?children:[P(t(""))],borders,columnSpan:o.span,
+    width:{size:o.w||4819,type:D.WidthType.DXA},shading:o.fill?{fill:o.fill,type:D.ShadingType.CLEAR,color:"auto"}:undefined,margins:{top:80,bottom:80,left:110,right:110}});
+  const pics=async list=>{const out=[];for(const p of list||[]){try{const src=await toDataUrl(await photoSrc(p));if(!src)continue;const im=await imgForDocx(src,290,230);
+    out.push(P(new D.ImageRun({data:im.data,transformation:{width:im.width,height:im.height}}),{after:80,keepNext:true}))}catch(e){}}return out};
+  const logo=await imgForDocx(LOGO,150,47);
+  const info=[["Location site",a.site],["Client",a.client],["Conducted on",fmtD(a.conductedOn)],["Work conducted",a.work],["Audit by",a.auditBy],["Site Engineer / Supervisor",a.engineer],
+    ["Contractor / Installer",[a.contractor,a.contractorOther].filter(Boolean).join(", ")],["Name of PH / WL",a.ackName],["Audit score",pctTxt(sc.pct)],
+    ["Findings",`${fs.length} (${fs.filter(f=>fixDone(f.fx)).length} closed, ${fs.filter(f=>!fixDone(f.fx)).length} open)`]];
+  const body=[P(t("HSSE Site Audit",{bold:true,size:36,color:NAVY}),{after:0}),P(t("Findings Report – Before & After",{size:26,bold:true}),{after:200}),
+    new D.Table({columnWidths:[3200,6438],width:{size:9638,type:D.WidthType.DXA},rows:info.map(([k,v])=>new D.TableRow({children:[C([P(t(k,{bold:true}))],{w:3200,fill:"EEF0FA"}),C([P(t(v||"–"))],{w:6438})]}))}),
+    P(t(""),{after:120})];
+  if(!fs.length)body.push(P(t("No Not comply findings in this audit.",{it:true})));
+  for(let i=0;i<fs.length;i++){const f=fs[i];const done=fixDone(f.fx);
+    body.push(P(t(`Finding ${i+1} – ${f.s.title} ${f.q.no}`,{bold:true,size:24,color:NAVY}),{before:240,after:40,keepNext:true}),P(t(f.q.t),{after:100,keepNext:true}));
+    const bp=await pics(f.an.p),ap=await pics(f.fx.p);
+    body.push(new D.Table({columnWidths:[4819,4819],width:{size:9638,type:D.WidthType.DXA},rows:[
+      new D.TableRow({tableHeader:true,cantSplit:true,children:[C([P(t("BEFORE",{bold:true,color:"FFFFFF"}),{align:D.AlignmentType.CENTER,keepNext:true})],{fill:NAVY}),C([P(t("AFTER",{bold:true,color:"FFFFFF"}),{align:D.AlignmentType.CENTER,keepNext:true})],{fill:NAVY})]}),
+      new D.TableRow({cantSplit:true,children:[C(bp.length?bp:[P(t("No photo",{it:true,color:"777777"}),{keepNext:true})]),C(ap.length?ap:[P(t("No photo yet",{it:true,color:"777777"}),{keepNext:true})])]}),
+      new D.TableRow({cantSplit:true,children:[C([P([t("Comment: ",{bold:true}),t(f.an.c||"–")],{keepNext:true})]),C([P([t("Action taken: ",{bold:true}),t(f.fx.c||"–")],{keepNext:true}),...(f.fx.by?[P(t(`Updated by ${f.fx.by} · ${fmtDT(f.fx.at)}`,{size:16,color:"777777"}),{keepNext:true})]:[])])]}),
+      new D.TableRow({children:[C([P([t("Status: ",{bold:true}),t(done?"Closed":"Open",{bold:true,color:done?"1E7B34":"C00000"})])],{span:2,w:9638})]})]}));
+  }
+  body.push(P(t(""),{after:200}),P([t("Prepared by: ",{bold:true}),t(a.auditBy||"–")]),P([t("Report generated: ",{bold:true}),t(fmtDT(new Date().toISOString()))]));
+  const doc=new D.Document({creator:"HSSE Safety",title:`Findings Report – ${a.site||"Site audit"}`,styles:{default:{document:{run:{font:"Calibri",size:20}}}},
+    sections:[{properties:{page:{size:{width:11906,height:16838},margin:{top:1134,bottom:1134,left:1134,right:1134,header:567,footer:567}}},
+      headers:{default:new D.Header({children:[P(new D.ImageRun({data:logo.data,transformation:{width:logo.width,height:logo.height}}),{align:D.AlignmentType.RIGHT})]})},
+      footers:{default:new D.Footer({children:[new D.Paragraph({alignment:D.AlignmentType.RIGHT,children:[t(`HSSE Findings Report · ${a.site||""} · Page `,{size:16,color:"777777"}),new D.TextRun({children:[D.PageNumber.CURRENT],size:16,color:"777777"}),t(" of ",{size:16,color:"777777"}),new D.TextRun({children:[D.PageNumber.TOTAL_PAGES],size:16,color:"777777"})]})]})},
+      children:body}]});
+  return await D.Packer.toBlob(doc);
+}
+function findingsFilename(a){return `HSSE-Findings-${slug(a.site)||"Site"}-${(a.conductedOn||"").slice(0,10)}.docx`}
+async function downloadFindingsWord(a,btn){
+  if(!canDownload()){toast("Downloads are not available in this view");return}
+  if(btn){btn.disabled=true;btn.textContent="Preparing Word…"}
+  try{await save(findingsFilename(a),await findingsDocx(a))}catch(e){toast("Could not create the Word file – check your connection and try again")}
+  finally{if(btn){btn.disabled=false;btn.textContent="Findings (Word)"}}
+}
 function downloadTbPdf(){return makePdf({...tbPdfArgs(curTb),btn:$("#tbPdf")})}
 function auditPdfArgs(a){const sc=score(a);
   return {brand:"HSSE Site Audit Report",title:a.site||"Site audit",sub:`${esc(a.client||"")} · ${fmtD(a.conductedOn)}`,
@@ -1415,13 +1516,15 @@ async function buildDrivePayload0(type,id){
     const sc=score(a);const args=auditPdfArgs(a);const pdf=await makePdf({...args,blobOnly:true});
     const ncs=ALLQ.filter(q=>eff(a,q)==="N").map(q=>`${SEC_OF[q.id].title} ${q.no}: ${a.answers[q.id]?.c||""}`);
     const photos=await photoPayload([["Sharing photo",a.sharingPhotos],...SECTIONS.map(s=>[s.title,secState(a,s)===true?a.sectionPhotos?.[s.id]:[]]),
-      ...ALLQ.filter(q=>secState(a,SEC_OF[q.id])===true).map(q=>[`${SEC_OF[q.id].title} ${q.no}`,a.answers[q.id]?.p])]);
+      ...ALLQ.filter(q=>secState(a,SEC_OF[q.id])===true).map(q=>[`${SEC_OF[q.id].title} ${q.no}`,a.answers[q.id]?.p]),
+      ...auditFindings(a).map(f=>[`${f.s.title} ${f.q.no} AFTER`,f.fx.p])]);
+    const fds=auditFindings(a);let docs;if(fds.length){try{docs=[{name:findingsFilename(a),type:"application/vnd.openxmlformats-officedocument.wordprocessingml.document",data:await blobToB64(await findingsDocx(a))}]}catch(e){}}
     return {type,id,month:month(a.conductedOn),folderName:`${(a.conductedOn||"").slice(0,10)} ${a.site||"Site"}`.trim(),
-      pdf:{name:args.filename,data:await blobToB64(pdf)},photos,
+      pdf:{name:args.filename,data:await blobToB64(pdf)},photos,docs,
       row:[["Status","Closed"],["Conducted on",a.conductedOn||""],["Location site",a.site],["Client",a.client],["Work conducted",a.work],["Audit by",a.auditBy],
         ["Site Engineer / Supervisor",a.engineer],["Contractor / Installer",[a.contractor,a.contractorOther].filter(Boolean).join(", ")],["Man-power",a.manpower],
         ["Score %",sc.pct==null?"":Math.round(sc.pct*10)/10],["Comply",sc.y],["Not comply",sc.n],["N/A",sc.x],
-        ["Sections not involved",SECTIONS.filter(s=>secState(a,s)===false).map(s=>s.title).join(", ")],["Not comply findings",ncs.join("\n")],
+        ["Sections not involved",SECTIONS.filter(s=>secState(a,s)===false).map(s=>s.title).join(", ")],["Not comply findings",ncs.join("\n")],["Findings closed",fds.length?`${fds.filter(f=>fixDone(f.fx)).length} / ${fds.length}`:""],
         ["PH / WL",a.ackName],["Submitted",a.closedAt?fmtDT(a.closedAt):""]].map(([k,v])=>[k,sheetSafe(v)])};
   }
   if(type==="task"){

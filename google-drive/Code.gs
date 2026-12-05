@@ -115,9 +115,9 @@ function doPost(e) {
       return out_({ ok: true, sheetUrl: sheetUrl });
     }
 
-    let pdfUrl = '', folderUrl = '';
+    let pdfUrl = '', folderUrl = '', wordUrl = '';
     const fileIds = [];
-    if (p.pdf || (p.photos && p.photos.length)) {
+    if (p.pdf || (p.photos && p.photos.length) || (p.docs && p.docs.length)) {
       const month = child_(child_(root, TYPES[p.type]), String(p.month || 'Unsorted'));
       let folder = null;
       const prev = rowIdx ? getCell_(tab, rowIdx, 'Folder') : '';
@@ -132,10 +132,14 @@ function doPost(e) {
       (p.photos || []).forEach(function (ph) {
         fileIds.push(folder.createFile(Utilities.newBlob(Utilities.base64Decode(ph.data), ph.type || 'image/jpeg', clean_(ph.name))).getId());
       });
+      (p.docs || []).forEach(function (d) { // e.g. the site audit Findings Report (Word)
+        wordUrl = folder.createFile(Utilities.newBlob(Utilities.base64Decode(d.data), d.type || 'application/octet-stream', clean_(d.name))).getUrl();
+      });
       folderUrl = folder.getUrl();
     }
     const row = (p.row || []).slice();
     if (p.type !== 'task') { row.push(['PDF', pdfUrl]); row.push(['Folder', folderUrl]); }
+    if (p.type === 'audit') row.push(['Findings report (Word)', wordUrl]);
     row.push(['Saved by', who.name]);
     row.push(['Saved to Drive', new Date()]);
     writeRow_(tab, rowIdx, p.id, row);
